@@ -990,7 +990,7 @@ body {
       <div class="expired-feat"><span>⚠️</span> Controle de dívidas</div>
       <div class="expired-feat"><span>🏦</span> Metas de poupança</div>
     </div>
-    <button class="expired-cta" onclick="alert('Redirecionar para página de pagamento!')">🚀 Assinar agora — R$ 9,90/mês</button>
+    <button class="expired-cta" onclick="window.open('https://mon.net.br/3vbmzt','_blank')">🚀 Assinar agora — R$ 9,90/mês</button>
     <div class="expired-link" onclick="doLogout()">Sair da conta</div>
   </div>
 </div>
@@ -1055,7 +1055,7 @@ body {
       <span class="trial-badge">⚡ TESTE GRÁTIS</span>
       <span>Você tem <span class="trial-days" id="trialDaysLeft">7</span> dias restantes no seu período de teste.</span>
     </div>
-    <button class="trial-upgrade-btn" onclick="alert('Redirecionar para página de pagamento!')">Assinar agora →</button>
+    <button class="trial-upgrade-btn" onclick="window.open('https://mon.net.br/3vbmzt','_blank')">Assinar agora →</button>
   </div>
 
   <div class="topbar">
@@ -1561,17 +1561,24 @@ const SESSION_KEY = 'ff_session_v1';
 function getUsers() {
   try { return JSON.parse(localStorage.getItem(USERS_KEY) || '{}'); } catch { return {}; }
 }
-function saveUsers(u) { localStorage.setItem(USERS_KEY, JSON.stringify(u)); }
+function saveUsers(u) {
+  try { localStorage.setItem(USERS_KEY, JSON.stringify(u)); }
+  catch(e) { console.error('Erro ao salvar usuários:', e); }
+}
 function getCurrentSession() {
   try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
 }
-function setSession(user) { localStorage.setItem(SESSION_KEY, JSON.stringify(user)); }
+function setSession(user) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(user)); }
+  catch(e) { console.error('Erro ao salvar sessão:', e); }
+}
 function clearSession() { localStorage.removeItem(SESSION_KEY); }
 
 function hashSimple(str) {
   let h = 0;
   for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
-  return h.toString(16);
+  // Garante sempre positivo — valor negativo em hex quebrava comparação de senha
+  return (h >>> 0).toString(16);
 }
 
 function switchAuthTab(tab) {
@@ -1599,14 +1606,35 @@ function togglePwVis(inputId, btn) {
 }
 
 function doLogin() {
-  const u = document.getElementById('loginUser').value.trim().toLowerCase();
-  const p = document.getElementById('loginPass').value;
-  if (!u || !p) { showAuthError('loginError', 'Preencha usuário e senha.'); return; }
-  const users = getUsers();
-  if (!users[u]) { showAuthError('loginError', 'Usuário não encontrado.'); return; }
-  if (users[u].hash !== hashSimple(p)) { showAuthError('loginError', 'Senha incorreta.'); return; }
-  setSession({ username: u, name: users[u].name });
-  startApp(users[u].name, u);
+  try {
+    const u = document.getElementById('loginUser').value.trim().toLowerCase();
+    const p = document.getElementById('loginPass').value;
+    if (!u || !p) { showAuthError('loginError', 'Preencha usuário e senha.'); return; }
+    const users = getUsers();
+    if (!users[u]) { showAuthError('loginError', 'Usuário não encontrado.'); return; }
+    const storedHash = users[u].hash || '';
+    const inputHash = hashSimple(p);
+    // Compatibilidade: re-salva hash corrigido se for do formato antigo (negativo)
+    if (storedHash !== inputHash) {
+      // Tenta também o hash antigo (pode ter sido salvo com bug do sinal negativo)
+      const oldHash = ((function(str){
+        let h=0;
+        for(let i=0;i<str.length;i++) h=(Math.imul(31,h)+str.charCodeAt(i))|0;
+        return h.toString(16);
+      })(p));
+      if (storedHash !== oldHash) {
+        showAuthError('loginError', 'Senha incorreta.'); return;
+      }
+      // Migra hash para formato corrigido
+      users[u].hash = inputHash;
+      saveUsers(users);
+    }
+    setSession({ username: u, name: users[u].name });
+    startApp(users[u].name, u);
+  } catch(e) {
+    showAuthError('loginError', 'Erro ao entrar. Tente novamente.');
+    console.error('Login error:', e);
+  }
 }
 
 function doRegister() {
@@ -1641,77 +1669,78 @@ document.addEventListener('click', e => {
 });
 
 function startApp(name, username) {
-  document.getElementById('authScreen').classList.add('hidden');
-  // Update user badge
-  const initials = name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
-  document.getElementById('userAvatar').textContent = initials;
-  document.getElementById('userBadgeName').textContent = name.split(' ')[0];
-  document.getElementById('userMenuName').textContent = name;
-  // Use per-user storage key
-  window._storageKey = 'ff_data_' + username;
-  window._stateLoaded = true;
-  state = loadForUser();
+  try {
+    document.getElementById('authScreen').classList.add('hidden');
+    // Update user badge
+    const initials = name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
+    document.getElementById('userAvatar').textContent = initials;
+    document.getElementById('userBadgeName').textContent = name.split(' ')[0];
+    document.getElementById('userMenuName').textContent = name;
+    // Use per-user storage key
+    window._storageKey = 'ff_data_' + username;
+    window._stateLoaded = true;
+    state = loadForUser();
 
-  // ---- TRIAL CHECK ----
-  const users = getUsers();
-  const userData = users[username] || {};
-  // Ensure trialStart exists (legacy accounts get it now)
-  if (!userData.trialStart) {
-    userData.trialStart = Date.now();
-    users[username] = userData;
-    saveUsers(users);
+    // ---- TRIAL CHECK ----
+    const users = getUsers();
+    const userData = users[username] || {};
+    if (!userData.trialStart) {
+      userData.trialStart = Date.now();
+      users[username] = userData;
+      saveUsers(users);
+    }
+    const TRIAL_DAYS = 7;
+    const MS_PER_DAY = 86400000;
+    const elapsed = Date.now() - userData.trialStart;
+    const daysUsed = Math.floor(elapsed / MS_PER_DAY);
+    const daysLeft = Math.max(0, TRIAL_DAYS - daysUsed);
+
+    if (daysLeft <= 0) {
+      document.getElementById('trialExpiredScreen').classList.add('show');
+      return;
+    }
+
+    const banner = document.getElementById('trialBanner');
+    banner.classList.remove('hidden');
+    document.getElementById('trialDaysLeft').textContent = daysLeft;
+    document.getElementById('userMenuTrialDays').textContent = daysLeft + ' dia' + (daysLeft === 1 ? '' : 's') + ' de teste restante' + (daysLeft === 1 ? '' : 's');
+
+    if (daysLeft <= 2) {
+      banner.style.background = 'linear-gradient(90deg, rgba(255,77,106,0.12), rgba(251,146,60,0.12))';
+      banner.style.borderBottomColor = 'rgba(255,77,106,0.3)';
+      document.querySelectorAll('.trial-days').forEach(el => el.style.color = 'var(--red)');
+      document.querySelector('.trial-badge').style.background = 'rgba(255,77,106,0.2)';
+      document.querySelector('.trial-badge').style.borderColor = 'rgba(255,77,106,0.35)';
+      document.querySelector('.trial-badge').style.color = 'var(--red)';
+      document.querySelector('.trial-upgrade-btn').style.background = 'var(--red)';
+    }
+
+    init();
+  } catch(e) {
+    console.error('Erro ao iniciar app:', e);
+    // Se der erro, volta para login
+    clearSession();
+    location.reload();
   }
-  const TRIAL_DAYS = 7;
-  const MS_PER_DAY = 86400000;
-  const elapsed = Date.now() - userData.trialStart;
-  const daysUsed = Math.floor(elapsed / MS_PER_DAY);
-  const daysLeft = Math.max(0, TRIAL_DAYS - daysUsed);
-
-  if (daysLeft <= 0) {
-    // Trial expired — show expired screen
-    document.getElementById('trialExpiredScreen').classList.add('show');
-    return;
-  }
-
-  // Show banner with days remaining
-  const banner = document.getElementById('trialBanner');
-  banner.classList.remove('hidden');
-  document.getElementById('trialDaysLeft').textContent = daysLeft;
-  document.getElementById('userMenuTrialDays').textContent = daysLeft + ' dia' + (daysLeft === 1 ? '' : 's') + ' de teste restante' + (daysLeft === 1 ? '' : 's');
-
-  // Hide banner on last day with urgency color
-  if (daysLeft <= 2) {
-    banner.style.background = 'linear-gradient(90deg, rgba(255,77,106,0.12), rgba(251,146,60,0.12))';
-    banner.style.borderBottomColor = 'rgba(255,77,106,0.3)';
-    document.querySelectorAll('.trial-days').forEach(el => el.style.color = 'var(--red)');
-    document.querySelector('.trial-badge').style.background = 'rgba(255,77,106,0.2)';
-    document.querySelector('.trial-badge').style.borderColor = 'rgba(255,77,106,0.35)';
-    document.querySelector('.trial-badge').style.color = 'var(--red)';
-    document.querySelector('.trial-upgrade-btn').style.background = 'var(--red)';
-  }
-
-  init();
 }
 
 function loadForUser() {
   try {
-    const d = localStorage.getItem(window._storageKey);
-    return d ? { ...defaultState(), ...JSON.parse(d) } : defaultState();
-  } catch { return defaultState(); }
-}
-
-// ============ BOOT ============
-(function boot() {
-  const session = getCurrentSession();
-  if (session) {
-    startApp(session.name, session.username);
+    const key = window._storageKey;
+    if (!key) return defaultState();
+    const d = localStorage.getItem(key);
+    if (!d) return defaultState();
+    const parsed = JSON.parse(d);
+    return { ...defaultState(), ...parsed };
+  } catch(e) {
+    console.warn('Erro ao carregar dados, usando padrão:', e);
+    return defaultState();
   }
-  // Otherwise auth screen stays visible
-})();
+}
 
 // ============ STATE ============
 const STORAGE_KEY = 'ff_data_v2';
-let state = load();
+let state = {};
 let currentMonth = new Date().getMonth();
 let currentYear = new Date().getFullYear();
 let currentPage = 'dashboard';
@@ -2258,6 +2287,22 @@ function init() {
   }
   renderAll();
 }
+
+// ============ BOOT ============
+// Roda DEPOIS de todas as funções estarem definidas
+(function boot() {
+  try {
+    const session = getCurrentSession();
+    if (session && session.username && session.name) {
+      startApp(session.name, session.username);
+    }
+    // Senão a tela de login fica visível
+  } catch(e) {
+    // Se der qualquer erro, limpa sessão e mostra login
+    clearSession();
+    console.warn('Boot error, cleared session:', e);
+  }
+})();
 </script>
 </body>
 </html>
